@@ -1,5 +1,8 @@
 
 from langchain_openai import ChatOpenAI
+import json
+from pathlib import Path
+from datetime import datetime, timezone
 
 from app.config.settings import settings
 from app.schemas.analysis import ActivityAnalysis
@@ -13,20 +16,54 @@ class LLMService:
         self.model = ChatOpenAI(
             model=settings.openai_model,
             api_key=settings.openai_api_key,
-            temperature=0
+            temperature=0,
+            use_responses_api=True,
+            store=True,
+            output_version="responses/v1"
         )
 
-        self.analysis_model = (
-            self.model.with_structured_output(
-                ActivityAnalysis
-            )
+        self.analysis_model = self.model.with_structured_output(
+            ActivityAnalysis,
+            include_raw=True
         )
 
-        self.report_model = (
-            self.model.with_structured_output(
-                Report
-            )
+        self.report_model = self.model.with_structured_output(
+            Report,
+            include_raw=True
         )
+
+    
+    def _invoke_structured(self, model, prompt, operation):
+
+        result = model.invoke(prompt)
+
+        raw = result["raw"]
+        parsed = result["parsed"]
+
+        if result["parsing_error"]:
+            raise result["parsing_error"]
+
+        response_id = raw.response_metadata.get("id")
+
+        if response_id:
+            log_path = Path("logs/openai_responses.jsonl")
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+
+            record = {
+                "timestamp": datetime.now(
+                    timezone.utc
+                ).isoformat(),
+                "operation": operation,
+                "response_id": response_id
+            }
+
+            with log_path.open("a") as file:
+                file.write(json.dumps(record) + "\n")
+
+            print(f"OpenAI Response ID: {response_id}")
+
+        return parsed
+    
 
     def analyze_changes(self, commits):
 
@@ -59,7 +96,7 @@ class LLMService:
         {commits}
         """
 
-        return self.analysis_model.invoke(prompt)
+        return self._invoke_structured(self.analysis_model , prompt , "analyze_changes" )
 
     def generate_report(
         self,
@@ -95,4 +132,4 @@ class LLMService:
         Distinguish completed work from ongoing work.
         """
 
-        return self.report_model.invoke(prompt)
+        return self._invoke_structured(self.report_model , prompt , "generate_report")

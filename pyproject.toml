@@ -9,6 +9,7 @@ dependencies = [
     "langchain>=1.5.2",
     "langchain-openai>=1.8.5",
     "langgraph>=1.2.24",
+    "openai>=3.60.0",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.3",
     "pygithub>=2.10.0",
