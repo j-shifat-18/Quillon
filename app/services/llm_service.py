@@ -3,7 +3,7 @@ from langchain_openai import ChatOpenAI
 
 from app.config.settings import settings
 from app.schemas.analysis import ActivityAnalysis
-from app.schemas.report import WeeklyReport
+from app.schemas.report import Report
 
 
 class LLMService:
@@ -24,7 +24,7 @@ class LLMService:
 
         self.report_model = (
             self.model.with_structured_output(
-                WeeklyReport
+                Report
             )
         )
 
