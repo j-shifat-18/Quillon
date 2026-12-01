@@ -11,9 +11,13 @@ class ReportState(TypedDict):
 
     # GitHub data
     commits: list[dict[str, Any]]
+    pull_requests: list[dict[str, Any]]
 
-    # AI analysis
+    # commit analysis
     analysis: dict[str, Any]
+
+    # PR analysis
+    pull_request_analysis: dict[str, Any]
 
     # Final report
     report: dict[str, Any]

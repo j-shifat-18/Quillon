@@ -34,11 +34,16 @@ def main():
     # Initial state
     initial_state = {
         "repository": settings.github_repo,
+
         "start_date": start_date.isoformat(),
         "end_date": end_date.isoformat(),
 
         "commits": [],
+        "pull_requests": [],
+
         "analysis": {},
+        "pull_request_analysis": {},
+
         "report": {}
     }
 

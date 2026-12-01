@@ -3,6 +3,7 @@ from app.graph.state import ReportState
 from app.graph.nodes import (
     fetch_activity,
     analyze_changes,
+    analyze_pull_requests,
     generate_report
 )
 
@@ -17,6 +18,11 @@ def build_graph():
 
     builder.add_node(
         "analyze_changes" , analyze_changes
+    )
+
+    builder.add_node(
+        "analyze_pull_requests",
+        analyze_pull_requests
     )
 
     builder.add_node(
@@ -36,6 +42,11 @@ def build_graph():
 
     builder.add_edge(
         "analyze_changes",
+        "analyze_pull_requests"
+    )
+
+    builder.add_edge(
+        "analyze_pull_requests",
         "generate_report"
     )
 
