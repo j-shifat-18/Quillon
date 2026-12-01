@@ -5,7 +5,7 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.pretty import pprint
 
-from app.config.settings import settings
+from app.config.settings import get_settings
 from app.graph.workflow import build_graph
 
 
@@ -20,6 +20,8 @@ def main():
             subtitle="GitHub Development Analysis"
         )
     )
+
+    settings = get_settings()
 
     # Reporting period
     end_date = datetime.now(timezone.utc)

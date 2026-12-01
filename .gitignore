@@ -9,3 +9,8 @@ wheels/
 # Virtual environments
 .venv
 .env
+docs
+logs
+
+# Local run logs (OpenAI response IDs)
+logs/
