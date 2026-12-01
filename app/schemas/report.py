@@ -1,12 +1,15 @@
 
-from pydantic import BaseModel , Field
+from pydantic import BaseModel, Field
 
 
-class Report(BaseModel):
+class ReportContent(BaseModel):
+    """
+    The part of the report written by the LLM.
 
-    project_name: str
-
-    reporting_period: str
+    Facts that can be derived directly from the input data
+    (project name, period, pull request statuses) are NOT part
+    of this schema, so the model cannot get them wrong.
+    """
 
     overview: str
 
@@ -21,7 +24,17 @@ class Report(BaseModel):
     blockers: list[str]
 
     next_steps: list[str]
-    
+
+
+class Report(ReportContent):
+    """
+    Final report = LLM content + deterministic metadata.
+    """
+
+    project_name: str
+
+    reporting_period: str
+
     pull_requests_merged: list[str] = Field(default_factory=list)
 
     pull_requests_open: list[str] = Field(default_factory=list)

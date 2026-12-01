@@ -1,16 +1,91 @@
 from datetime import datetime
+from typing import Any
+
 from app.graph.state import ReportState
-from app.services.github_service import GitHubService
-from app.services.llm_service import LLMService
 from app.schemas.analysis import ActivityAnalysis
 from app.schemas.pull_request import PullRequestAnalysisCollection
+from app.schemas.report import Report
+from app.services.github_service import GitHubService
+from app.services.llm_service import get_llm_service
 
-def fetch_activity(state : ReportState):
+
+# ---------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------
+
+def link_commits_to_pull_requests(
+    commits: list[dict[str, Any]],
+    pull_requests: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """
+    Add a ``pull_requests`` list (PR numbers) to every commit.
+
+    A branch commit belongs to a PR when its SHA is one of the
+    PR's commits (merge-commit or rebase merges keep these SHAs)
+    or when it is the PR's ``merge_commit_sha`` (the squash /
+    merge result on the base branch).
+    """
+
+    sha_to_prs: dict[str, list[int]] = {}
+
+    for pr in pull_requests:
+
+        shas = {c["sha"] for c in pr.get("commits", [])}
+
+        if pr.get("merge_commit_sha"):
+            shas.add(pr["merge_commit_sha"])
+
+        for sha in shas:
+            sha_to_prs.setdefault(sha, []).append(pr["number"])
+
+    return [
+        {**commit, "pull_requests": sha_to_prs.get(commit["sha"], [])}
+        for commit in commits
+    ]
+
+
+def format_period(start_date: str, end_date: str) -> str:
+    start = datetime.fromisoformat(start_date).date().isoformat()
+    end = datetime.fromisoformat(end_date).date().isoformat()
+    return f"{start} to {end}"
+
+
+def pull_request_buckets(
+    pull_requests: list[dict[str, Any]],
+) -> dict[str, list[str]]:
+    """
+    Sort PRs into merged / open / closed from the real GitHub
+    status instead of letting the LLM decide. Drafts count as
+    open and are labelled as such.
+    """
+
+    buckets = {"merged": [], "open": [], "closed": []}
+
+    for pr in pull_requests:
+
+        label = f'#{pr["number"]} {pr["title"]}'
+        status = pr["status"]
+
+        if status == "draft":
+            buckets["open"].append(f"{label} (draft)")
+        else:
+            buckets[status].append(label)
+
+    return buckets
+
+
+# ---------------------------------------------------------------
+# Nodes
+# ---------------------------------------------------------------
+
+def fetch_activity(state: ReportState):
     print('\n[1] Fetching github activity')
 
     github = GitHubService()
 
     try:
+        github.check_rate_limit()
+
         start_date = datetime.fromisoformat(
             state["start_date"]
         )
@@ -32,12 +107,47 @@ def fetch_activity(state : ReportState):
     finally:
         github.close()
 
-    print(f"Found {len(commits)} commits.\n")  
+    commits = link_commits_to_pull_requests(commits, pull_requests)
+
+    linked = sum(1 for c in commits if c["pull_requests"])
+
+    print(f"Found {len(commits)} commits ({linked} belong to a PR).")
     print(f"Found {len(pull_requests)} pull requests.")
 
     return {
         "commits": commits,
         "pull_requests": pull_requests
+    }
+
+
+def analyze_changes(state: ReportState):
+    print("\n[2] Analyzing code changes...")
+
+    # Commits that belong to a PR are analysed as part of that
+    # PR, so they are left out here to avoid double counting.
+    direct_commits = [
+        commit for commit in state["commits"]
+        if not commit.get("pull_requests")
+    ]
+
+    if not direct_commits:
+        print("No direct (non-PR) commits found!")
+
+        return {
+            "analysis": {
+                "changes": []
+            }
+        }
+
+    analysis = get_llm_service().analyze_changes(direct_commits)
+
+    print(
+        f"Identified {len(analysis.changes)} "
+        "development changes."
+    )
+
+    return {
+        "analysis": analysis.model_dump()
     }
 
 
@@ -55,9 +165,7 @@ def analyze_pull_requests(state: ReportState):
             }
         }
 
-    llm = LLMService()
-
-    analysis = llm.analyze_pull_requests(
+    analysis = get_llm_service().analyze_pull_requests(
         state["pull_requests"]
     )
 
@@ -68,32 +176,6 @@ def analyze_pull_requests(state: ReportState):
 
     return {
         "pull_request_analysis": analysis.model_dump()
-    }
-
-
-def analyze_changes(state : ReportState):
-    print("\n[2] Analyzing code changes...")
-
-    if not state["commits"]:
-        print("No commits found!")
-
-        return {
-            "analysis" : {
-                "changes" : []
-            }
-        }
-    
-    llm = LLMService()
-
-    analysis = llm.analyze_changes(state["commits"])
-
-    print(
-        f"Identified {len(analysis.changes)} "
-        "development changes."
-    )
-
-    return {
-        "analysis": analysis.model_dump()
     }
 
 
@@ -109,16 +191,26 @@ def generate_report(state: ReportState):
         state["pull_request_analysis"]
     )
 
-    llm = LLMService()
+    project_name = state["repository"].split("/")[-1]
 
-    report = llm.generate_report(
-        project_name=state["repository"].split("/")[-1],
-        period=(
-            f'{state["start_date"]} '
-            f'to {state["end_date"]}'
-        ),
+    period = format_period(state["start_date"], state["end_date"])
+
+    content = get_llm_service().generate_report(
+        project_name=project_name,
+        period=period,
         analysis=analysis,
         pull_request_analysis=pr_analysis
+    )
+
+    buckets = pull_request_buckets(state["pull_requests"])
+
+    report = Report(
+        **content.model_dump(),
+        project_name=project_name,
+        reporting_period=period,
+        pull_requests_merged=buckets["merged"],
+        pull_requests_open=buckets["open"],
+        pull_requests_closed=buckets["closed"],
     )
 
     print("Report generated successfully.")
@@ -126,9 +218,3 @@ def generate_report(state: ReportState):
     return {
         "report": report.model_dump()
     }
-
-
-
-
-
-

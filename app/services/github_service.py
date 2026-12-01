@@ -1,50 +1,164 @@
-from github import Github, Auth
-from datetime import datetime, timezone
-from app.config.settings import settings
+from datetime import datetime
+from pathlib import PurePosixPath
+
+from github import Auth, Github, GithubRetry
+
+from app.config.settings import get_settings
+
+
+# ---------------------------------------------------------------
+# File filtering
+# ---------------------------------------------------------------
+
+# Exact file names that are generated or may contain secrets.
+IGNORED_FILENAMES = {
+    ".env",
+    "package-lock.json",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+    "uv.lock",
+    "poetry.lock",
+    "pipfile.lock",
+    "cargo.lock",
+    "go.sum",
+}
+
+# Directory names: a file is ignored if ANY path segment matches.
+IGNORED_DIRS = {
+    "dist",
+    "build",
+    "__pycache__",
+    "node_modules",
+    ".venv",
+    "venv",
+}
+
+# Binary / minified assets whose diff carries no useful meaning.
+IGNORED_SUFFIXES = (
+    ".min.js",
+    ".min.css",
+    ".map",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".ico",
+    ".pdf",
+    ".zip",
+    ".woff",
+    ".woff2",
+    ".ttf",
+)
+
+# Template env files are safe and useful to analyse.
+ALLOWED_ENV_TEMPLATES = {".env.example", ".env.sample", ".env.template"}
+
+
+def is_ignored_file(path: str) -> bool:
+    """
+    Decide by path *segment* and file name instead of substring,
+    so that e.g. ``src/rebuild/x.py`` or ``.env.example`` are not
+    dropped by accident while ``.env.local`` still is.
+    """
+
+    pure = PurePosixPath(path.lower())
+    name = pure.name
+
+    if name in ALLOWED_ENV_TEMPLATES:
+        return False
+
+    if name in IGNORED_FILENAMES or name.startswith(".env."):
+        return True
+
+    if any(part in IGNORED_DIRS for part in pure.parts[:-1]):
+        return True
+
+    return name.endswith(IGNORED_SUFFIXES)
 
 
 class GitHubService:
 
+    # Warn when fewer core API requests than this remain.
+    RATE_LIMIT_WARNING = 200
+
     def __init__(self):
 
-        auth = Auth.Token(settings.github_token)
+        self.settings = get_settings()
 
-        self.github = Github(auth=auth)
+        auth = Auth.Token(self.settings.github_token)
 
-        self.repo = self.github.get_repo(settings.github_repo)
+        self.github = Github(
+            auth=auth,
+            # 100 items per page = fewer list requests.
+            per_page=100,
+            # Retries 5xx errors and waits out primary/secondary
+            # rate limits (honours Retry-After / reset headers).
+            retry=GithubRetry(total=10),
+            timeout=30,
+        )
+
+        self.repo = self.github.get_repo(self.settings.github_repo)
+
+    def check_rate_limit(self):
+        """
+        Report remaining API quota before doing expensive work, so
+        a near-exhausted token is visible instead of the run
+        silently stalling while GithubRetry waits for the reset.
+        """
+
+        core = self.github.get_rate_limit().resources.core
+
+        print(
+            f"GitHub API quota: {core.remaining}/{core.limit} "
+            f"(resets {core.reset.isoformat()})"
+        )
+
+        if core.remaining < self.RATE_LIMIT_WARNING:
+            print(
+                "Warning: GitHub API quota is low; the run may "
+                "pause until the limit resets."
+            )
+
+        return core.remaining
 
     def fetch_commits(self, start_date: datetime, end_date: datetime):
 
         commits = self.repo.get_commits(
-            sha=settings.github_branch, since=start_date, until=end_date
+            sha=self.settings.github_branch,
+            since=start_date,
+            until=end_date,
         )
+
+        max_commits = self.settings.max_commits
 
         results = []
 
         for commit in commits:
 
+            # The list endpoint does not include changed files, so
+            # every commit costs one extra request. Cap the total.
+            if len(results) >= max_commits:
+                print(
+                    f"Warning: stopped after {max_commits} commits "
+                    "(MAX_COMMITS). Older commits are not analysed."
+                )
+                break
+
             commit_data = commit.commit
 
             author = commit.author.login if commit.author else "Unknown"
 
+            # Merge commits only repeat changes from their parents
+            # (already covered by the PR / the merged commits).
+            # Skipping their file list saves one request each.
+            is_merge = len(commit.parents) > 1
+
             files = []
 
-            for file in commit.files:
+            for file in ([] if is_merge else commit.files):
 
                 # Ignore generated and sensitive files
-                filename = file.filename.lower()
-
-                ignored = [
-                    ".env",
-                    "package-lock.json",
-                    "uv.lock",
-                    "poetry.lock",
-                    "dist/",
-                    "build/",
-                    "__pycache__/",
-                ]
-
-                if any(item in filename for item in ignored):
+                if is_ignored_file(file.filename):
                     continue
 
                 files.append(
@@ -68,6 +182,7 @@ class GitHubService:
                         else None
                     ),
                     "url": commit.html_url,
+                    "is_merge_commit": is_merge,
                     "files": files,
                 }
             )
@@ -160,8 +275,13 @@ class GitHubService:
             # ---------------------------------
 
             files = []
+            ignored_files = 0
 
             for file in pr.get_files():
+
+                if is_ignored_file(file.filename):
+                    ignored_files += 1
+                    continue
 
                 files.append({
                     "filename": file.filename,
@@ -246,6 +366,12 @@ class GitHubService:
 
                 "url": pr.html_url,
 
+                # SHA of the merge / squash / rebase result on the
+                # base branch; used to link branch commits to PRs.
+                "merge_commit_sha": (
+                    pr.merge_commit_sha if pr.merged else None
+                ),
+
                 "commits": commits,
 
                 "files": files,
@@ -261,7 +387,12 @@ class GitHubService:
 
                 "commits_truncated": pr.commits > len(commits),
 
-                "files_truncated": pr.changed_files > len(files)
+                # Deliberately ignored files are not "missing".
+                "files_truncated": (
+                    pr.changed_files > len(files) + ignored_files
+                ),
+
+                "ignored_files": ignored_files
 
             })
 
