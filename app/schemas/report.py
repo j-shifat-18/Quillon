@@ -35,6 +35,8 @@ class Report(ReportContent):
 
     reporting_period: str
 
+    branches_analyzed: list[str] = Field(default_factory=list)
+
     pull_requests_merged: list[str] = Field(default_factory=list)
 
     pull_requests_open: list[str] = Field(default_factory=list)

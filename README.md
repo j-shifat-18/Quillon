@@ -20,46 +20,41 @@ The goal is to reduce the effort required to track development activity and prep
 Quillon follows a graph-based workflow using LangGraph.
 
 ```text
-                  ┌──────────────────┐
-                  │   Start Workflow │
-                  └────────┬─────────┘
-                           │
-                           ▼
-                  ┌──────────────────┐
-                  │  Fetch GitHub    │
-                  │     Activity     │
-                  └────────┬─────────┘
-                           │
-                           ▼
-                  ┌──────────────────┐
-                  │  Analyze Commits │
-                  └────────┬─────────┘
-                           │
-                           ▼
-                  ┌──────────────────┐
-                  │ Analyze Pull     │
-                  │ Requests         │
-                  └────────┬─────────┘
-                           │
-                           ▼
-                  ┌──────────────────┐
-                  │ Generate         │
-                  │ Development      │
-                  │ Report           │
-                  └────────┬─────────┘
-                           │
-                           ▼
-                  ┌──────────────────┐
-                  │       End        │
-                  └──────────────────┘
+                    ┌──────────────────┐
+                    │  Start Workflow  │
+                    └────────┬─────────┘
+                             │
+                             ▼
+                    ┌──────────────────┐
+                    │  Fetch GitHub    │
+                    │  Activity        │
+                    └────────┬─────────┘
+                  ┌──────────┴──────────┐
+                  ▼                     ▼
+       ┌──────────────────┐  ┌──────────────────┐
+       │ Analyze Commits  │  │ Analyze Pull     │
+       │                  │  │ Requests         │
+       └────────┬─────────┘  └────────┬─────────┘
+                  └──────────┬──────────┘
+                             ▼
+                    ┌──────────────────┐
+                    │ Generate         │
+                    │ Development      │
+                    │ Report           │
+                    └────────┬─────────┘
+                             ▼
+                    ┌──────────────────┐
+                    │       End        │
+                    └──────────────────┘
 ```
 
 ### Workflow Explanation
 
-1. **Fetch GitHub Activity:** Retrieves commits and relevant pull requests from the configured repository within the reporting period.
-2. **Analyze Commits:** Uses an LLM to understand code changes, identify development activities, and categorize them.
-3. **Analyze Pull Requests:** Examines pull request metadata, implementation details, affected files, commits, and review information.
-4. **Generate Report:** Combines the analysis into a structured development report.
+1. **Fetch GitHub Activity:** Retrieves commits from every configured branch (each commit once, tagged with all branches that contain it) and the pull requests targeting or coming from those branches within the reporting period.
+2. **Analyze Commits** and **Analyze Pull Requests** run in parallel:
+   - **Analyze Commits:** Uses an LLM to understand direct (non-PR) code changes, identify development activities, and categorize them. Work only on non-default branches is treated as in progress.
+   - **Analyze Pull Requests:** Examines pull request metadata, implementation details, affected files, commits, and review information.
+3. **Generate Report:** Combines the analysis into a structured development report.
 
 ## Tech Stack
 
@@ -153,7 +148,8 @@ Create a `.env` file in the project root:
 ```env
 GITHUB_TOKEN=your_github_personal_access_token
 GITHUB_REPO=owner/repository
-GITHUB_BRANCH=main
+# Comma separated branch names, or * for every branch
+GITHUB_BRANCHES=main,dev
 
 OPENAI_API_KEY=your_openai_api_key
 OPENAI_MODEL=gpt-4.1-mini
@@ -162,6 +158,20 @@ REPORT_PERIOD_DAYS=7
 ```
 
 Replace the placeholder values with your actual credentials and repository information.
+
+**Branches**
+
+`GITHUB_BRANCHES` takes a comma separated list (`main,dev`) or `*` for every branch. Unknown branch names stop the run with an error. The repository's default branch is always processed first. Work that only exists on other branches is reported as work in progress.
+
+Optional limits:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `MAX_COMMITS` | `200` | Total commits fetched per run, across all branches |
+| `MAX_BRANCHES` | `20` | Branches analysed per run (mainly limits `*`) |
+| `MAX_PROMPT_CHARS` | `300000` | Size budget for GitHub data in one prompt |
+
+> The old `GITHUB_BRANCH` variable is no longer read. Rename it to `GITHUB_BRANCHES`.
 
 **GitHub Token Permissions**
 

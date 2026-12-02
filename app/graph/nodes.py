@@ -8,7 +8,6 @@ from app.schemas.report import Report
 from app.services.github_service import GitHubService
 from app.services.llm_service import get_llm_service
 
-
 # ---------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------
@@ -94,14 +93,21 @@ def fetch_activity(state: ReportState):
             state["end_date"]
         )
 
+        default_branch = github.default_branch
+        branches = github.get_selected_branches()
+
+        print(f"Branches: {', '.join(branches)} (default: {default_branch})")
+
         commits = github.fetch_commits(
             start_date=start_date,
-            end_date=end_date
+            end_date=end_date,
+            branches=branches,
         )
 
         pull_requests = github.fetch_pull_requests(
             start_date=start_date,
-            end_date=end_date
+            end_date=end_date,
+            branches=branches,
         )
 
     finally:
@@ -114,14 +120,20 @@ def fetch_activity(state: ReportState):
     print(f"Found {len(commits)} commits ({linked} belong to a PR).")
     print(f"Found {len(pull_requests)} pull requests.")
 
+    # Build the shared LLM client here, before the two analysis
+    # nodes run in parallel, so they never race to create it.
+    get_llm_service()
+
     return {
+        "branches": branches,
+        "default_branch": default_branch,
         "commits": commits,
         "pull_requests": pull_requests
     }
 
 
 def analyze_changes(state: ReportState):
-    print("\n[2] Analyzing code changes...")
+    print("\n[2a] Analyzing code changes (parallel)...")
 
     # Commits that belong to a PR are analysed as part of that
     # PR, so they are left out here to avoid double counting.
@@ -139,7 +151,11 @@ def analyze_changes(state: ReportState):
             }
         }
 
-    analysis = get_llm_service().analyze_changes(direct_commits)
+    analysis = get_llm_service().analyze_changes(
+        direct_commits,
+        branches=state["branches"],
+        default_branch=state["default_branch"],
+    )
 
     print(
         f"Identified {len(analysis.changes)} "
@@ -153,7 +169,7 @@ def analyze_changes(state: ReportState):
 
 def analyze_pull_requests(state: ReportState):
 
-    print("\n[3] Analyzing pull requests...")
+    print("\n[2b] Analyzing pull requests (parallel)...")
 
     if not state["pull_requests"]:
 
@@ -181,7 +197,7 @@ def analyze_pull_requests(state: ReportState):
 
 def generate_report(state: ReportState):
 
-    print("\n[4] Generating development report...")
+    print("\n[3] Generating development report...")
 
     analysis = ActivityAnalysis.model_validate(
         state["analysis"]
@@ -199,7 +215,9 @@ def generate_report(state: ReportState):
         project_name=project_name,
         period=period,
         analysis=analysis,
-        pull_request_analysis=pr_analysis
+        pull_request_analysis=pr_analysis,
+        branches=state["branches"],
+        default_branch=state["default_branch"],
     )
 
     buckets = pull_request_buckets(state["pull_requests"])
@@ -208,6 +226,7 @@ def generate_report(state: ReportState):
         **content.model_dump(),
         project_name=project_name,
         reporting_period=period,
+        branches_analyzed=state["branches"],
         pull_requests_merged=buckets["merged"],
         pull_requests_open=buckets["open"],
         pull_requests_closed=buckets["closed"],
