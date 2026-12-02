@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Any
 
 from app.graph.state import ReportState
-from app.schemas.analysis import ActivityAnalysis
+from app.schemas.commit import CommitAnalysisCollection
 from app.schemas.pull_request import PullRequestAnalysisCollection
 from app.schemas.report import Report
 from app.services.github_service import GitHubService
@@ -132,7 +132,7 @@ def fetch_activity(state: ReportState):
     }
 
 
-def analyze_changes(state: ReportState):
+def analyze_commits(state: ReportState):
     print("\n[2a] Analyzing code changes (parallel)...")
 
     # Commits that belong to a PR are analysed as part of that
@@ -146,24 +146,24 @@ def analyze_changes(state: ReportState):
         print("No direct (non-PR) commits found!")
 
         return {
-            "analysis": {
+            "commit_analysis": {
                 "changes": []
             }
         }
 
-    analysis = get_llm_service().analyze_changes(
+    commit_analysis = get_llm_service().analyze_commits(
         direct_commits,
         branches=state["branches"],
         default_branch=state["default_branch"],
     )
 
     print(
-        f"Identified {len(analysis.changes)} "
+        f"Identified {len(commit_analysis.changes)} "
         "development changes."
     )
 
     return {
-        "analysis": analysis.model_dump()
+        "commit_analysis": commit_analysis.model_dump()
     }
 
 
@@ -181,17 +181,17 @@ def analyze_pull_requests(state: ReportState):
             }
         }
 
-    analysis = get_llm_service().analyze_pull_requests(
+    pr_analysis = get_llm_service().analyze_pull_requests(
         state["pull_requests"]
     )
 
     print(
         "Analyzed pull requests:",
-        len(analysis.pull_requests)
+        len(pr_analysis.pull_requests)
     )
 
     return {
-        "pull_request_analysis": analysis.model_dump()
+        "pull_request_analysis": pr_analysis.model_dump()
     }
 
 
@@ -199,8 +199,8 @@ def generate_report(state: ReportState):
 
     print("\n[3] Generating development report...")
 
-    analysis = ActivityAnalysis.model_validate(
-        state["analysis"]
+    commit_analysis = CommitAnalysisCollection.model_validate(
+        state["commit_analysis"]
     )
 
     pr_analysis = PullRequestAnalysisCollection.model_validate(
@@ -214,7 +214,7 @@ def generate_report(state: ReportState):
     content = get_llm_service().generate_report(
         project_name=project_name,
         period=period,
-        analysis=analysis,
+        commit_analysis=commit_analysis,
         pull_request_analysis=pr_analysis,
         branches=state["branches"],
         default_branch=state["default_branch"],

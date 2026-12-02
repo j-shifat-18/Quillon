@@ -4,7 +4,11 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 
-class ChangeAnalysis(BaseModel):
+class CommitChangeAnalysis(BaseModel):
+    """
+    One development change identified from one or more
+    direct (non-PR) commits.
+    """
 
     category: Literal[
         "feature",
@@ -40,6 +44,7 @@ class ChangeAnalysis(BaseModel):
     )
 
 
-class ActivityAnalysis(BaseModel):
+class CommitAnalysisCollection(BaseModel):
+    """All changes identified from direct commits."""
 
-    changes: list[ChangeAnalysis]
+    changes: list[CommitChangeAnalysis]

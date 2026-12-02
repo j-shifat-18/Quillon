@@ -1,7 +1,7 @@
 from langgraph.graph import END, START, StateGraph
 
 from app.graph.nodes import (
-    analyze_changes,
+    analyze_commits,
     analyze_pull_requests,
     fetch_activity,
     generate_report,
@@ -16,7 +16,7 @@ def build_graph():
 
     builder.add_node("fetch_activity", fetch_activity)
 
-    builder.add_node("analyze_changes", analyze_changes)
+    builder.add_node("analyze_commits", analyze_commits)
 
     builder.add_node("analyze_pull_requests", analyze_pull_requests)
 
@@ -27,11 +27,11 @@ def build_graph():
     builder.add_edge(START, "fetch_activity")
 
     # Parallel execution
-    builder.add_edge("fetch_activity", "analyze_changes")
+    builder.add_edge("fetch_activity", "analyze_commits")
     builder.add_edge("fetch_activity", "analyze_pull_requests")
 
-    # Join: generate_report receives both analysis results  
-    builder.add_edge("analyze_changes", "generate_report")
+    # Join: generate_report receives both analysis results
+    builder.add_edge("analyze_commits", "generate_report")
     builder.add_edge("analyze_pull_requests", "generate_report")
 
     builder.add_edge("generate_report", END)
