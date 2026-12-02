@@ -45,7 +45,7 @@ def main():
         "commits": [],
         "pull_requests": [],
 
-        "analysis": {},
+        "commit_analysis": {},
         "pull_request_analysis": {},
 
         "report": {}

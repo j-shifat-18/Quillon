@@ -8,7 +8,7 @@ from pathlib import Path
 from langchain_openai import ChatOpenAI
 
 from app.config.settings import get_settings
-from app.schemas.analysis import ActivityAnalysis
+from app.schemas.commit import CommitAnalysisCollection
 from app.schemas.pull_request import PullRequestAnalysisCollection
 from app.schemas.report import ReportContent
 from app.utils.prompt_budget import fit_to_budget
@@ -40,8 +40,8 @@ class LLMService:
             include_raw=True
         )
 
-        self.analysis_model = self.model.with_structured_output(
-            ActivityAnalysis,
+        self.commit_model = self.model.with_structured_output(
+            CommitAnalysisCollection,
             include_raw=True
         )
 
@@ -100,7 +100,7 @@ class LLMService:
         return data, (f"\nDATA LIMITATION: {note}\n" if note else "")
 
 
-    def analyze_changes(
+    def analyze_commits(
         self,
         commits,
         branches=None,
@@ -165,7 +165,7 @@ class LLMService:
         """
 
         return self._invoke_structured(
-            self.analysis_model, prompt, "analyze_changes"
+            self.commit_model, prompt, "analyze_commits"
         )
 
 
@@ -227,7 +227,7 @@ class LLMService:
         self,
         project_name,
         period,
-        analysis,
+        commit_analysis,
         pull_request_analysis,
         branches=None,
         default_branch=None,
@@ -246,7 +246,7 @@ class LLMService:
 
         COMMIT ANALYSIS (direct commits not part of any PR,
         collected from all analyzed branches):
-        {analysis.model_dump_json(indent=2)}
+        {commit_analysis.model_dump_json(indent=2)}
 
         PULL REQUEST ANALYSIS:
         {pull_request_analysis.model_dump_json(indent=2)}

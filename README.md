@@ -91,9 +91,9 @@ Quillon/
 │   │
 │   ├── schemas/
 │   │   ├── __init__.py
-│   │   ├── analysis.py
-│   │   ├── report.py
-│   │   └── pull_request.py
+│   │   ├── commit.py
+│   │   ├── pull_request.py
+│   │   └── report.py
 │   │
 │   └── services/
 │       ├── __init__.py
@@ -112,7 +112,7 @@ Quillon/
 
 - **config/** — Manages application settings and environment variables.
 - **graph/** — Defines the LangGraph state, workflow nodes, and execution flow.
-- **schemas/** — Contains Pydantic models for analysis results and reports.
+- **schemas/** — Pydantic models: `commit.py` (commit analysis), `pull_request.py` (pull request analysis) and `report.py` (final report).
 - **services/** — Handles external integrations, including GitHub and LLM communication.
 - **main.py** — Entry point for running the reporting workflow.
 
@@ -236,8 +236,8 @@ The actual report content depends on the repository's development activity and t
 - [x] Commit retrieval and analysis
 - [x] Structured development report generation
 - [ ] Complete pull request analysis integration
-- [ ] Correlate commits with their associated pull requests
-- [ ] Parallelize independent analysis tasks using LangGraph
+- [x] Correlate commits with their associated pull requests
+- [x] Parallelize independent analysis tasks using LangGraph
 - [ ] Add evidence-based report verification
 - [ ] Implement LangGraph checkpointing and persistent execution
 - [ ] Add human-in-the-loop report approval

@@ -17,8 +17,8 @@ class ReportState(TypedDict):
     commits: list[dict[str, Any]]
     pull_requests: list[dict[str, Any]]
 
-    # commit analysis
-    analysis: dict[str, Any]
+    # Commit analysis (direct, non-PR commits)
+    commit_analysis: dict[str, Any]
 
     # PR analysis
     pull_request_analysis: dict[str, Any]
