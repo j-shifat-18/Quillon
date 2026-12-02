@@ -1,6 +1,7 @@
 
 from functools import lru_cache
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -9,10 +10,19 @@ class Settings(BaseSettings):
     # GitHub
     github_token: str
     github_repo: str
-    github_branch: str = "main"
+    # Comma separated branch names, or "*" for every branch.
+    github_branches: str = "main"
 
-    # Upper bound on commits fetched per run (each commit
-    # needs one extra API request to load its files).
+    # Deprecated single-branch setting, kept only so an old
+    # .env with GITHUB_BRANCH is not silently ignored.
+    github_branch: str | None = None
+
+    # Upper bound on branches analysed (mainly for "*").
+    max_branches: int = 20
+
+    # Upper bound on commits fetched per run, across all
+    # branches (each commit needs one extra API request to
+    # load its files).
     max_commits: int = 200
 
     # OpenAI
@@ -26,6 +36,16 @@ class Settings(BaseSettings):
 
     # Reporting
     report_period_days: int = 7
+
+    @model_validator(mode="after")
+    def _migrate_github_branch(self):
+        if self.github_branch and "github_branches" not in self.model_fields_set:
+            print(
+                "Warning: GITHUB_BRANCH is deprecated; "
+                "use GITHUB_BRANCHES instead."
+            )
+            self.github_branches = self.github_branch
+        return self
 
     model_config = SettingsConfigDict(
         env_file=".env",

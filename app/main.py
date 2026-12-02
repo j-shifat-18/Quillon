@@ -1,5 +1,5 @@
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from rich.console import Console
 from rich.panel import Panel
@@ -7,7 +7,6 @@ from rich.pretty import pprint
 
 from app.config.settings import get_settings
 from app.graph.workflow import build_graph
-
 
 console = Console()
 
@@ -24,7 +23,7 @@ def main():
     settings = get_settings()
 
     # Reporting period
-    end_date = datetime.now(timezone.utc)
+    end_date = datetime.now(UTC)
 
     start_date = end_date - timedelta(
         days=settings.report_period_days
@@ -39,6 +38,9 @@ def main():
 
         "start_date": start_date.isoformat(),
         "end_date": end_date.isoformat(),
+
+        "branches": [],
+        "default_branch": "",
 
         "commits": [],
         "pull_requests": [],

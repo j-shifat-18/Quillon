@@ -1,5 +1,5 @@
 
-from typing import TypedDict, Any
+from typing import Any, TypedDict
 
 
 class ReportState(TypedDict):
@@ -8,6 +8,10 @@ class ReportState(TypedDict):
     repository: str
     start_date: str
     end_date: str
+
+    # Branches (resolved from GITHUB_BRANCHES)
+    branches: list[str]
+    default_branch: str
 
     # GitHub data
     commits: list[dict[str, Any]]

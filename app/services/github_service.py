@@ -5,7 +5,6 @@ from github import Auth, Github, GithubRetry
 
 from app.config.settings import get_settings
 
-
 # ---------------------------------------------------------------
 # File filtering
 # ---------------------------------------------------------------
@@ -121,79 +120,180 @@ class GitHubService:
 
         return core.remaining
 
-    def fetch_commits(self, start_date: datetime, end_date: datetime):
+    @property
+    def default_branch(self) -> str:
+        return self.repo.default_branch
 
-        commits = self.repo.get_commits(
-            sha=self.settings.github_branch,
-            since=start_date,
-            until=end_date,
-        )
+    def get_branches(self) -> list[str]:
+        """Return all branch names in the repository."""
+
+        return [branch.name for branch in self.repo.get_branches()]
+
+    def get_selected_branches(self) -> list[str]:
+        """
+        Resolve ``GITHUB_BRANCHES`` (comma separated, or ``*`` for
+        every branch) into a validated, de-duplicated list.
+
+        The default branch, when selected, always comes first.
+        Commits are fetched in this order, so a commit that is on
+        the default branch is always tagged with it, even if the
+        ``MAX_COMMITS`` cap stops fetching before later branches.
+        """
+
+        configured = list(dict.fromkeys(
+            branch.strip()
+            for branch in self.settings.github_branches.split(",")
+            if branch.strip()
+        ))
+
+        if not configured:
+            raise ValueError("GITHUB_BRANCHES is empty")
+
+        available = self.get_branches()
+        default = self.default_branch
+
+        if "*" in configured:
+            selected = available
+        else:
+            available_set = set(available)
+            missing = [b for b in configured if b not in available_set]
+
+            if missing:
+                raise ValueError(f"Branches not found: {missing}")
+
+            selected = configured
+
+        if default in selected:
+            selected = [default] + [b for b in selected if b != default]
+
+        max_branches = self.settings.max_branches
+
+        if len(selected) > max_branches:
+            print(
+                f"Warning: {len(selected)} branches selected; only the "
+                f"first {max_branches} are analysed (MAX_BRANCHES)."
+            )
+            selected = selected[:max_branches]
+
+        return selected
+
+    def fetch_commits(
+        self,
+        start_date: datetime,
+        end_date: datetime,
+        branches: list[str],
+    ) -> list[dict]:
+        """
+        Fetch commits from several branches, each commit only once.
+
+        Every commit gets a ``branches`` list with all analysed
+        branches that contain it. A commit already seen on an
+        earlier branch is only tagged, so its files are not
+        fetched again (that would cost one API request each).
+
+        ``MAX_COMMITS`` limits the number of distinct commits
+        across all branches. Branches are processed in the given
+        order (default branch first), so the earliest branches
+        get priority.
+        """
 
         max_commits = self.settings.max_commits
 
-        results = []
+        by_sha: dict[str, dict] = {}
+        skipped = 0
 
-        for commit in commits:
+        for branch in branches:
 
-            # The list endpoint does not include changed files, so
-            # every commit costs one extra request. Cap the total.
-            if len(results) >= max_commits:
-                print(
-                    f"Warning: stopped after {max_commits} commits "
-                    "(MAX_COMMITS). Older commits are not analysed."
-                )
-                break
+            print(f"Fetching commits from: {branch}")
 
-            commit_data = commit.commit
+            commits = self.repo.get_commits(
+                sha=branch,
+                since=start_date,
+                until=end_date,
+            )
 
-            author = commit.author.login if commit.author else "Unknown"
+            for commit in commits:
 
-            # Merge commits only repeat changes from their parents
-            # (already covered by the PR / the merged commits).
-            # Skipping their file list saves one request each.
-            is_merge = len(commit.parents) > 1
+                known = by_sha.get(commit.sha)
 
-            files = []
-
-            for file in ([] if is_merge else commit.files):
-
-                # Ignore generated and sensitive files
-                if is_ignored_file(file.filename):
+                if known is not None:
+                    known["branches"].append(branch)
                     continue
 
-                files.append(
-                    {
-                        "filename": file.filename,
-                        "status": file.status,
-                        "additions": file.additions,
-                        "deletions": file.deletions,
-                        "patch": (file.patch or "")[:5000],
-                    }
-                )
+                # The list endpoint does not include changed files,
+                # so every new commit costs one extra request. Past
+                # the cap, keep scanning (list pages only) so known
+                # commits still get every branch tag, but add no
+                # new commits.
+                if len(by_sha) >= max_commits:
+                    skipped += 1
+                    continue
 
-            results.append(
+                by_sha[commit.sha] = self._build_commit(commit, branch)
+
+        if skipped:
+            print(
+                f"Warning: {skipped} commit(s) skipped after reaching "
+                f"MAX_COMMITS ({max_commits}). They are not analysed."
+            )
+
+        return list(by_sha.values())
+
+    def _build_commit(self, commit, branch: str) -> dict:
+
+        commit_data = commit.commit
+
+        author = commit.author.login if commit.author else "Unknown"
+
+        # Merge commits only repeat changes from their parents
+        # (already covered by the PR / the merged commits).
+        # Skipping their file list saves one request each.
+        is_merge = len(commit.parents) > 1
+
+        files = []
+
+        for file in ([] if is_merge else commit.files):
+
+            # Ignore generated and sensitive files
+            if is_ignored_file(file.filename):
+                continue
+
+            files.append(
                 {
-                    "sha": commit.sha,
-                    "message": commit_data.message,
-                    "author": author,
-                    "date": (
-                        commit_data.author.date.isoformat()
-                        if commit_data.author
-                        else None
-                    ),
-                    "url": commit.html_url,
-                    "is_merge_commit": is_merge,
-                    "files": files,
+                    "filename": file.filename,
+                    "status": file.status,
+                    "additions": file.additions,
+                    "deletions": file.deletions,
+                    "patch": (file.patch or "")[:5000],
                 }
             )
 
-        return results
+        return {
+            "sha": commit.sha,
+            "branches": [branch],
+            "message": commit_data.message,
+            "author": author,
+            "date": (
+                commit_data.author.date.isoformat()
+                if commit_data.author
+                else None
+            ),
+            "url": commit.html_url,
+            "is_merge_commit": is_merge,
+            "files": files,
+        }
 
     def fetch_pull_requests(
         self,
         start_date: datetime,
-        end_date: datetime
+        end_date: datetime,
+        branches: list[str],
     ):
+        """
+        Fetch PRs with activity in the period whose base (target)
+        or head (source) branch is one of ``branches``.
+        """
+
         if start_date > end_date:
             raise ValueError("start_date must be before end_date")
 
@@ -204,6 +304,8 @@ class GitHubService:
             sort="updated",
             direction="desc"
         )
+
+        selected = set(branches)
 
         results = []
 
@@ -230,6 +332,14 @@ class GitHubService:
             )
 
             if not relevant:
+                continue
+
+            # Only PRs that touch an analysed branch. Checked
+            # before the expensive per-PR requests below.
+            if (
+                pr.base.ref not in selected
+                and pr.head.ref not in selected
+            ):
                 continue
 
             # Determine current PR status.
